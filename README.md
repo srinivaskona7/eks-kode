@@ -52,3 +52,46 @@ flowchart TB
 - **Control Plane Logging**: All 5 EKS control plane log types (`api`, `audit`, `authenticator`, `controllerManager`, `scheduler`) are enabled.
 - **Least-Privilege Pod Resources**: Pods run with explicit CPU/memory requests & limits (`200m` CPU / `256Mi` memory) within playground quotas.
 - **Direct API Access**: EKS API endpoint configured with `endpointPublicAccess=true` and `endpointPrivateAccess=true` for direct `kubectl` access without a bastion host.
+
+---
+
+## Big-Picture Resource Architecture (Masked IDs)
+
+```mermaid
+flowchart TB
+    Internet["Internet / Client\napp.srinivaskona.online\ntest.srinivaskona.online"] -->|DNS| GoDaddy["GoDaddy NS Delegation\nns-752 / ns-1182 / ns-1623 / ns-244"]
+    GoDaddy -->|HostedZone Z08381081P...| R53["AWS Route 53\nCNAME -> NLB"]
+
+    subgraph AWS["AWS Account 9054181061... (us-east-1)"]
+        subgraph VPC["VPC vpc-0ff070... (10.0.0.0/16)"]
+            subgraph Pub["Public Subnets (10.0.1.0/24, 10.0.2.0/24)"]
+                IGW["Internet Gateway"]
+                NLB["Network Load Balancer\nacc55d7286..."]
+                NAT["NAT Gateway\nnat-0ee8ed..."]
+            end
+
+            subgraph Priv["Private Subnets (10.0.11.0/24, 10.0.12.0/24)"]
+                subgraph EKS["EKS demo-eks (v1.31) | SG sg-014b79d..."]
+                    Istio["Istio IngressGateway + Istiod\n(istio-system)"]
+                    App["app-nginx (2/2)\napp-svc:80"]
+                    Test["test-nginx (2/2)\ntest-svc:80"]
+                end
+                N1["Worker Node 1 (t3.small)\nip-10-0-11..."]
+                N2["Worker Node 2 (t3.small)\nip-10-0-12..."]
+            end
+        end
+
+        KMS["KMS Key (Secrets Encryption)"]
+        CFN["CloudFormation\neks-cluster-stack"]
+        IAM["IAM Role\neksClusterRole"]
+    end
+
+    R53 -->|Port 80| NLB
+    NLB -->|TCP Pass-through| Istio
+    Istio -->|app-vs| App
+    Istio -->|test-vs| Test
+    Priv -->|Outbound| NAT --> IGW
+    KMS -.->|Envelope Encryption| EKS
+    CFN -.->|Provisions| N1 & N2
+    IAM -.->|Service Role| EKS
+```
