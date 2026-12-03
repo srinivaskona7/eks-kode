@@ -1,0 +1,3 @@
+kubeconfig
+*.pem
+.DS_Store
