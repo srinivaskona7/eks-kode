@@ -95,3 +95,80 @@ flowchart TB
     CFN -.->|Provisions| N1 & N2
     IAM -.->|Service Role| EKS
 ```
+
+---
+
+## Component Placement (Where Each Resource Lives)
+
+| Layer | Resource | Placement |
+|---|---|---|
+| **DNS** | GoDaddy + Route 53 (`Z08381081P...`) | AWS Global |
+| **Ingress LB** | Network Load Balancer (`acc55d7286...`) | Public Subnets (`10.0.1.0/24`, `10.0.2.0/24`) |
+| **Outbound NAT** | NAT Gateway (`nat-0ee8ed...`) + IGW | Public Subnets |
+| **Control Plane** | EKS `demo-eks` (v1.31) + KMS | AWS Managed |
+| **Worker Nodes** | `eks-cluster-stack` (2× `t3.small`) | Private Subnets (`10.0.11.0/24`, `10.0.12.0/24`) |
+| **Service Mesh** | `istiod` + `istio-ingressgateway` | Private Subnets (`istio-system` namespace) |
+| **Workloads** | `app-nginx` (`app-svc`), `test-nginx` (`test-svc`) | Private Subnets (`default` namespace) |
+
+---
+
+## Domain → Pod Routing Flow
+
+1. **GoDaddy → Route 53**: `srinivaskona.online` delegates NS to Route 53; `app.srinivaskona.online` and `test.srinivaskona.online` are `CNAME` records pointing to the NLB DNS name.
+2. **NLB → Istio IngressGateway**: NLB passes TCP port `80` traffic to `istio-ingressgateway` (`LoadBalancer` service in `istio-system`).
+3. **Gateway (`srinivaskona-gw`)**: Accepts HTTP on port `80` for `app.srinivaskona.online` and `test.srinivaskona.online`.
+4. **VirtualService (`app-vs` / `test-vs`)**: Matches the `Host` header and routes to `app-svc:80` or `test-svc:80`.
+5. **Service → Pod**: `app-svc` / `test-svc` forwards traffic to the `app-nginx` / `test-nginx` pods (with Envoy sidecars injected).
+
+---
+
+## Commands Used at Each Stage
+
+### 1. Route 53 & IAM
+```bash
+aws route53 create-hosted-zone --name srinivaskona.online --caller-reference "srinivaskona-$(date +%s)"
+aws ec2 import-key-pair --key-name node-key-pair --public-key-material fileb://<PUBLIC_KEY_PATH>
+aws iam create-role --role-name eksClusterRole --assume-role-policy-document '...'
+aws iam attach-role-policy --role-name eksClusterRole --policy-arn arn:aws:iam::aws:policy/AmazonEKSClusterPolicy
+```
+
+### 2. VPC, Subnets, NAT Gateway & KMS
+```bash
+aws ec2 create-vpc --cidr-block 10.0.0.0/16
+aws ec2 create-subnet --vpc-id $VPC_ID --cidr-block 10.0.1.0/24 --availability-zone us-east-1a
+aws ec2 create-nat-gateway --subnet-id $PUB1 --allocation-id $EIP_ALLOC
+aws kms create-key --description "EKS Secrets Encryption Key"
+```
+
+### 3. EKS Cluster & Self-Managed Worker Nodes
+```bash
+aws eks create-cluster --name demo-eks --kubernetes-version 1.31 --role-arn arn:aws:iam::<ACCOUNT_ID>:role/eksClusterRole ...
+aws cloudformation create-stack --stack-name eks-cluster-stack --template-url https://s3.us-west-2.amazonaws.com/amazon-eks/cloudformation/2022-12-23/amazon-eks-nodegroup.yaml --capabilities CAPABILITY_IAM ...
+aws eks update-kubeconfig --region us-east-1 --name demo-eks --kubeconfig ./kubeconfig
+aws eks create-access-entry --cluster-name demo-eks --principal-arn $NODE_ROLE --type EC2_LINUX
+```
+
+### 4. Istio (NLB), Apps & Route 53 Records
+```bash
+istioctl install --set profile=default -y --set 'components.pilot.k8s.resources.requests.cpu=100m' ...
+kubectl annotate svc istio-ingressgateway -n istio-system service.beta.kubernetes.io/aws-load-balancer-type="nlb" --overwrite
+kubectl label namespace default istio-injection=enabled --overwrite
+kubectl apply -f -   # Deployments, Services, Gateway, VirtualServices (see deploy-all.sh)
+aws route53 change-resource-record-sets --hosted-zone-id $HZ_ID --change-batch '...'
+```
+
+### 5. Verification & Local DNS Fix
+```bash
+networksetup -setdnsservers Wi-Fi 8.8.8.8 1.1.1.1
+dscacheutil -flushcache
+curl -I http://app.srinivaskona.online
+curl -I http://test.srinivaskona.online
+```
+
+---
+
+## Repository Files
+
+- [`deploy-all.sh`](deploy-all.sh) — End-to-end provisioning script (with credential placeholders)
+- [`README.md`](README.md) — Architecture diagrams, component placement, routing flow, and commands
+- [`.gitignore`](.gitignore) — Excludes `kubeconfig`, `*.pem`, and `.DS_Store`
