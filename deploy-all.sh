@@ -59,7 +59,7 @@ sleep 10
 
 aws eks create-cluster \
   --name demo-eks \
-  --kubernetes-version 1.31 \
+  --kubernetes-version 1.37 \
   --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/eksClusterRole" \
   --resources-vpc-config "subnetIds=$PUB1,$PUB2,$PRIV1,$PRIV2,endpointPublicAccess=true,endpointPrivateAccess=true" \
   --logging '{"clusterLogging":[{"types":["api","audit","authenticator","controllerManager","scheduler"],"enabled":true}]}' \
