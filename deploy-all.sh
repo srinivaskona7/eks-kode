@@ -99,9 +99,8 @@ istioctl install --set profile=default -y \
   --set 'components.pilot.k8s.resources.requests.cpu=100m' \
   --set 'components.pilot.k8s.resources.requests.memory=128Mi' \
   --set 'components.pilot.k8s.resources.limits.cpu=250m' \
-  --set 'components.pilot.k8s.resources.limits.memory=512Mi'
-
-kubectl annotate svc istio-ingressgateway -n istio-system service.beta.kubernetes.io/aws-load-balancer-type="nlb" --overwrite
+  --set 'components.pilot.k8s.resources.limits.memory=512Mi' \
+  --set 'values.gateways.istio-ingressgateway.serviceAnnotations.service\.beta\.kubernetes\.io/aws-load-balancer-type=nlb'
 kubectl label namespace default istio-injection=enabled --overwrite
 
 echo "=== 7. Deploy Apps & Istio Routing ==="
